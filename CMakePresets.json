@@ -12,12 +12,22 @@
         "VCPKG_TARGET_TRIPLET": "x64-windows-static",
         "VCPKG_MANIFEST_MODE": "ON"
       }
+    },
+    {
+      "name": "ci-windows",
+      "inherits": "windows-release",
+      "displayName": "CI: Windows x64 Release (GitLab cmake-build-test component)"
     }
   ],
   "buildPresets": [
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
+      "configuration": "Release"
+    },
+    {
+      "name": "ci-windows",
+      "configurePreset": "ci-windows",
       "configuration": "Release"
     }
   ],
@@ -26,7 +36,17 @@
       "name": "windows-release",
       "configurePreset": "windows-release",
       "configuration": "Release",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ci-windows",
+      "configurePreset": "ci-windows",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

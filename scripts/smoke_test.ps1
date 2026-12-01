@@ -20,13 +20,19 @@
 
     On machines without test signing (such as CI runners) the kernel driver cannot
     load, so this exercises the agent in degraded (ETW) mode. Kernel features
-    (pre-execution blocking, self-protection) need a test-signing VM.
+    (pre-execution blocking, self-protection) need a test-signing VM: run there
+    with -ExpectDriver, which additionally requires
+      * the kernel driver to be connected
+      * the EDR test process to be blocked before it runs (not killed after)
+      * self-protection: the agent cannot be terminated, its files and service
+        key cannot be changed, and the driver refuses to unload, all as administrator
 
     Only run this on a throw-away machine: it installs and removes the product.
 #>
 param(
-    [Parameter(Mandatory = $true)][string]$Msi,
-    [string]$LogDir = "out\smoke"
+    [Parameter(Mandatory = $true)][Alias("Package")][string]$Msi,
+    [string]$LogDir = "out\smoke",
+    [switch]$ExpectDriver
 )
 
 $ErrorActionPreference = "Stop"
@@ -113,7 +119,11 @@ try {
     Check "Sigma rules loaded" ($rules.Success -and [int]$rules.Groups[1].Value -ge 39) $rules.Value
     Check "YARA rules loaded" ($rules.Success -and [int]$rules.Groups[3].Value -ge 10) $rules.Value
     Check "passphrase set by the installer" ($status -match "passphrase set")
-    Invoke-Ctl driver status | Out-Null   # informational: the driver needs test signing
+    Invoke-Ctl driver status | Out-Null   # informational unless -ExpectDriver: the driver needs test signing
+    if ($ExpectDriver) {
+        $connected = Wait-Until { (& $Ctl status 2>&1 | Out-String) -match "Kernel driver\s*:\s*connected" } 30
+        Check "kernel driver connected" $connected
+    }
     Invoke-Ctl rules list | Out-File "$LogDir\rules.txt"
 
     # ------------------------------------------------------------------ EPP
@@ -126,7 +136,10 @@ try {
 
     # ------------------------------------------------------------------ EDR
     Write-Host "==> EDR: built-in test rule" -ForegroundColor Cyan
-    Invoke-Ctl test edr | Out-Null
+    $edrOut = Invoke-Ctl test edr
+    if ($ExpectDriver) {
+        Check "pre-execution: EDR test process blocked before it runs" ($edrOut -match "Process creation was refused")
+    }
     $edr = Wait-Until { (& $Ctl threats 2>&1 | Out-String) -match "Bastion EDR Test Command" } 20
     Check "EDR test rule detection" $edr
 
@@ -410,6 +423,64 @@ Start-Sleep -Seconds 60
     # Normal administration (install, CLI, rule import, scans) must not look like tampering.
     $tamper = @(Get-TamperAlerts)
     Check "no tamper alerts during normal operation" ($tamper.Count -eq 0) "$($tamper.Count) alert(s)"
+
+    # ------------------------------------------------------------------ kernel self-protection
+    if ($ExpectDriver) {
+        Write-Host "==> Kernel self-protection (as administrator)" -ForegroundColor Cyan
+        function Get-TamperBlocked {
+            $m = [regex]::Match((& $Ctl status 2>&1 | Out-String), "(\d+) tamper attempts blocked")
+            if ($m.Success) { return [long]$m.Groups[1].Value } else { return -1 }
+        }
+        $blockedBefore = Get-TamperBlocked
+
+        # Process: terminating the agent must fail.
+        $agentProc = Get-Process BastionAgent -ErrorAction SilentlyContinue | Select-Object -First 1
+        $killed = $false
+        try {
+            Stop-Process -Id $agentProc.Id -Force -ErrorAction Stop
+            $killed = $true
+        } catch {
+            Write-Host "  terminate refused: $($_.Exception.Message)"
+        }
+        Start-Sleep -Seconds 2
+        Check "self-protection: the agent cannot be terminated" ($null -ne $agentProc -and -not $killed -and -not $agentProc.HasExited)
+        if ($killed) { Wait-Until { (Get-Service BastionAgent).Status -eq "Running" } 60 | Out-Null }
+
+        # Files: renaming the agent binary must fail (restored if it did not).
+        $agentExe = Join-Path $InstallDir "BastionAgent.exe"
+        $renamed = $false
+        try {
+            Rename-Item $agentExe "BastionAgent.exe.smoke" -ErrorAction Stop
+            $renamed = $true
+            Rename-Item (Join-Path $InstallDir "BastionAgent.exe.smoke") "BastionAgent.exe"
+        } catch {
+            Write-Host "  rename refused: $($_.Exception.Message)"
+        }
+        Check "self-protection: agent files cannot be modified" (-not $renamed)
+
+        # Registry: disabling the service must fail (restored if it did not).
+        $svcKey = "HKLM:\SYSTEM\CurrentControlSet\Services\BastionAgent"
+        $start = (Get-ItemProperty $svcKey -Name Start).Start
+        $changed = $false
+        try {
+            Set-ItemProperty $svcKey -Name Start -Value 4 -ErrorAction Stop
+            $changed = $true
+            Set-ItemProperty $svcKey -Name Start -Value $start
+        } catch {
+            Write-Host "  registry change refused: $($_.Exception.Message)"
+        }
+        Check "self-protection: the service key cannot be changed" (-not $changed)
+
+        # Driver: unloading the minifilter must fail.
+        $fltOut = & fltmc.exe unload BastionDrv 2>&1 | Out-String
+        $unloadExit = $LASTEXITCODE
+        Write-Host "  fltmc unload: exit $unloadExit $($fltOut.Trim())"
+        Check "self-protection: the driver refuses to unload" ($unloadExit -ne 0)
+        Check "kernel driver still connected" ((& $Ctl status 2>&1 | Out-String) -match "Kernel driver\s*:\s*connected")
+
+        $blockedAfter = Get-TamperBlocked
+        Check "kernel counted the blocked tamper attempts" ($blockedBefore -ge 0 -and $blockedAfter -gt $blockedBefore) "before $blockedBefore, after $blockedAfter"
+    }
 
     # ------------------------------------------------------------------ console
     try {
