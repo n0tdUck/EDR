@@ -1,5 +1,7 @@
 # Continuous integration (GitLab)
 
+New here? Read [CI-QUICKSTART.md](CI-QUICKSTART.md) first.
+
 [`.gitlab-ci.yml`](../.gitlab-ci.yml) is assembled from the shared **ci-templates**
 components (CI/CD Catalog project, expected at `<top-level group>/ci-templates`) plus
 two project jobs. The GitHub Actions workflow in `.github/workflows/build.yml`
