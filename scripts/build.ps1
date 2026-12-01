@@ -31,6 +31,7 @@ param(
     [string]$CertThumbprint = "",
     [string]$TimestampUrl = "",        # RFC 3161 timestamp server (recommended for production)
     [string]$SignedDriver = "",        # Microsoft-signed BastionDrv.sys to package instead of the build output
+    [string]$SignToolArgs = "",        # complete signtool arguments, e.g. from CI (Azure Trusted Signing); overrides -CertThumbprint
     [string]$VcpkgRoot = $env:VCPKG_ROOT
 )
 
@@ -42,10 +43,31 @@ $Stage = Join-Path $Out "stage"
 $Dist = Join-Path $Out "dist"
 if ($Steps.Count -eq 1 -and $Steps[0] -like "*,*") { $Steps = $Steps[0].Split(",") }
 
+function Find-SignTool {
+    $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if (-not $tool) { throw "signtool.exe not found (Windows SDK)" }
+    return $tool.FullName
+}
+# signtool arguments for the selected signing method (empty: no signing).
+function Get-SignArgs {
+    if ($SignToolArgs) { return @($SignToolArgs -split '\s+' | Where-Object { $_ }) }
+    if ($CertThumbprint) {
+        $a = @("/fd", "sha256", "/sha1", $CertThumbprint)
+        if ($TimestampUrl) { $a += @("/tr", $TimestampUrl, "/td", "sha256") }
+        return $a
+    }
+    return @()
+}
+
 function Step([string]$name) { return $Steps -contains $name }
 function Exec([string]$what, [scriptblock]$cmd) {
     Write-Host "==> $what" -ForegroundColor Cyan
-    & $cmd
+    # Windows PowerShell 5.1 turns a native tool's stderr output into a terminating
+    # error under "Stop"; rely on the exit code instead.
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $cmd } finally { $ErrorActionPreference = $saved }
     if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" }
 }
 
@@ -107,7 +129,7 @@ if (Step "stage") {
 }
 
 if (Step "sign") {
-    if ($TestSign -and -not $CertThumbprint) {
+    if ($TestSign -and -not $CertThumbprint -and -not $SignToolArgs) {
         $subject = "CN=Bastion Endpoint Security Test Signing"
         $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq $subject -and $_.HasPrivateKey } | Select-Object -First 1
         if (-not $cert) {
@@ -120,15 +142,13 @@ if (Step "sign") {
         Copy-Item (Join-Path $Root "scripts\Enable-TestSigning.ps1") $Dist
         $CertThumbprint = $cert.Thumbprint
     }
-    if ($CertThumbprint) {
-        $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-            Sort-Object FullName -Descending | Select-Object -First 1
-        if (-not $signtool) { throw "signtool.exe not found (Windows SDK)" }
+    $signArgs = Get-SignArgs
+    if ($signArgs) {
+        $signtool = Find-SignTool
         $files = @(Get-ChildItem "$Stage\bin\*.exe", "$Stage\bin\*.dll" | ForEach-Object FullName)
         # Never re-sign a Microsoft (attestation) signed driver: that would replace its signature.
         if (-not $SignedDriver) { $files = @("$Stage\driver\BastionDrv.sys") + $files }
-        $tsArgs = if ($TimestampUrl) { @("/tr", $TimestampUrl, "/td", "sha256") } else { @() }
-        Exec "Code signing" { & $signtool.FullName sign /fd sha256 /sha1 $CertThumbprint @tsArgs /d "Bastion Endpoint Security" $files }
+        Exec "Code signing" { & $signtool sign @signArgs /d "Bastion Endpoint Security" $files }
     } else {
         Write-Host "==> Skipping code signing (no -TestSign / -CertThumbprint)" -ForegroundColor Yellow
     }
@@ -139,8 +159,11 @@ if (Step "msi") {
     $rulesWxs = Join-Path $Out "Rules.wxs"
     Exec "Rules fragment" { python (Join-Path $Root "scripts\gen_rules_wxs.py") (Join-Path $Root "rules") $rulesWxs }
     $msi = Join-Path $Dist "BastionEndpointSecurity-$FileVersion-x64.msi"
+    # WiX from PATH (global tool) or from the repository's tool manifest (.config/dotnet-tools.json).
+    if (Get-Command wix -ErrorAction SilentlyContinue) { $wixExe = "wix"; $wixPre = @() }
+    else { $wixExe = "dotnet"; $wixPre = @("tool", "run", "wix") }
     Exec "WiX build" {
-        wix build (Join-Path $Root "installer\Product.wxs") $rulesWxs -arch x64 `
+        & $wixExe @wixPre build (Join-Path $Root "installer\Product.wxs") $rulesWxs -arch x64 `
             -ext WixToolset.UI.wixext `
             -d "ProductVersion=$MsiVersion" `
             -d "BinDir=$Stage\bin" `
@@ -151,11 +174,10 @@ if (Step "msi") {
             -d "DocsDir=$Root" `
             -o $msi
     }
-    if ($CertThumbprint) {
-        $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-            Sort-Object FullName -Descending | Select-Object -First 1
-        $tsArgs = if ($TimestampUrl) { @("/tr", $TimestampUrl, "/td", "sha256") } else { @() }
-        Exec "MSI signing" { & $signtool.FullName sign /fd sha256 /sha1 $CertThumbprint @tsArgs /d "Bastion Endpoint Security" $msi }
+    $signArgs = Get-SignArgs
+    if ($signArgs) {
+        $signtool = Find-SignTool
+        Exec "MSI signing" { & $signtool sign @signArgs /d "Bastion Endpoint Security" $msi }
     }
     Copy-Item "$Stage\symbols" (Join-Path $Dist "symbols") -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host "MSI: $msi" -ForegroundColor Green

@@ -1,0 +1,168 @@
+# Bastion Endpoint Security - GitLab CI/CD
+#
+# Built from the shared components in the ci-templates project (expected at
+# <top-level group>/ci-templates; change CI_TEMPLATES below if it lives elsewhere).
+# See docs/CI.md for runners, variables and settings, docs/RELEASING.md for releases.
+#
+#   merge request / main   rules + Sigma engine (Linux), secret detection,
+#                          Windows build + unit tests, test-signed MSI,
+#                          smoke test in degraded mode on a disposable runner
+#   nightly schedule       + kernel-mode smoke test in a Hyper-V VM with Driver Verifier
+#                          (+ CodeQL with the Windows driver suite when CODEQL_ENABLED=true)
+#   tag v1.2.3             version check, driver CAB for attestation, then (manual,
+#                          protected environment) release-signed MSI with the
+#                          Microsoft-signed driver, smoke test, GitLab Release
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never                    # no duplicate branch + MR pipelines
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+
+stages: [check, build, package, verify, driver, release]
+
+include:
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/version@1
+    inputs:
+      file: src/common/bastion_version.h
+      regex: 'BST_VERSION_MAJOR (?P<major>\d+)[\s\S]*?BST_VERSION_MINOR (?P<minor>\d+)[\s\S]*?BST_VERSION_PATCH (?P<patch>\d+)'
+
+  # Windows build + ctest (Sigma engine and rule corpus); JUnit in merge requests.
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/cmake-build-test@1
+    inputs:
+      job_name: build:windows
+      os: windows
+      preset: ci-windows
+      runner_tags: [windows-build]
+
+  # Test-signed MSI for every merge request and main.
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/windows-package@1
+    inputs:
+      job_name: package:msi
+      sign: test
+      test_cert_name: BastionTestSigning.cer
+
+  # Installs the product: runs on a disposable Windows VM runner.
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/smoke-test@1
+    inputs:
+      job_name: smoke:degraded
+      runner_tags: [windows-smoke]
+
+  # Kernel features: test-signing VM with Driver Verifier (nightly schedule / manual).
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/driver-vm-test@1
+    inputs:
+      job_name: driver:vm
+      vm_name: bastion-test
+      verifier_driver: BastionDrv.sys
+
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/codeql-cpp@1
+    inputs:
+      build_command: pwsh -NoProfile -File scripts/build.ps1 -Steps configure,build,driver
+      driver_suite: true
+
+  # ---- release (tags)
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/windows-package@1
+    inputs:
+      job_name: release:driver-cab
+      script_args: -Mode cab
+      sign: none
+      vcpkg: false
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/windows-package@1
+    inputs:
+      job_name: release:msi
+      stage: release
+      sign: release
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/smoke-test@1
+    inputs:
+      job_name: smoke:release
+      stage: release
+      expect_driver: true          # attestation-signed driver loads without test signing
+      runner_tags: [windows-smoke]
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_ROOT_NAMESPACE/ci-templates/release@1
+    inputs:
+      job_name: release:publish
+      package_name: bastion-endpoint-security
+
+# ------------------------------------------------------------------ project jobs
+
+# Portable Sigma engine (ASan/UBSan), shipped rule corpus, YARA rules, rule hygiene.
+rules:sigma-yara:
+  stage: check
+  image: ubuntu:24.04
+  needs: []
+  script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+        build-essential cmake ninja-build libyaml-cpp-dev yara python3 python3-yaml >/dev/null
+    - cmake -S tests -B build-tests -G Ninja -DCMAKE_BUILD_TYPE=Debug
+        -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+    - cmake --build build-tests
+    - ./build-tests/sigma_tests rules/sigma tests/sigma_samples.yml
+    - python3 scripts/check_yaml_duplicates.py rules/sigma
+    - python3 tests/yara_tests.py
+    - python3 scripts/gen_rules_wxs.py rules /tmp/Rules.wxs
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+secret_detection:
+  stage: check
+  needs: []
+  rules:
+    - if: $SECRET_DETECTION_DISABLED == "true"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ------------------------------------------------------------------ overrides of component jobs
+
+package:msi:
+  needs: [version]                 # build in parallel with build:windows
+
+smoke:degraded:
+  needs: [version, package:msi]
+
+driver:vm:
+  needs: [version, package:msi]
+
+# CodeQL needs a GitHub Advanced Security license for closed-source code: opt in
+# with the CI/CD variable CODEQL_ENABLED=true once that is settled.
+codeql:
+  needs: [version]
+  rules:
+    - if: $CODEQL_ENABLED != "true"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+release:driver-cab:
+  needs: [version]
+  rules:
+    - if: $CI_COMMIT_TAG
+
+# Manual: run it after the attestation-signed driver is uploaded (docs/RELEASING.md).
+release:msi:
+  needs: [version, build:windows, release:driver-cab]
+  environment:
+    name: release
+  variables:
+    BASTION_ATTESTED_DRIVER_URL: $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/bastion-driver/$CI_COMMIT_TAG/BastionDrv.sys
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: manual
+
+smoke:release:
+  needs: [version, release:msi]
+  rules:
+    - if: $CI_COMMIT_TAG
+
+release:publish:
+  needs: [version, release:msi, smoke:release]
+  rules:
+    - if: $CI_COMMIT_TAG

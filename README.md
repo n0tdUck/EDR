@@ -63,6 +63,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/RULES.
 
 ## Building
 
+On GitLab, [`.gitlab-ci.yml`](.gitlab-ci.yml) builds, tests, packages and releases the product from the shared ci-templates components, including a nightly kernel-mode test with Driver Verifier: see [docs/CI.md](docs/CI.md) and [docs/RELEASING.md](docs/RELEASING.md).
+
 Everything is built by CI (`.github/workflows/build.yml`) on `windows-2022`; the artifacts contain the MSI and a test-signing certificate. CI then installs the MSI on the runner and runs an end-to-end smoke test ([`scripts/smoke_test.ps1`](scripts/smoke_test.ps1)): EICAR detection and deletion, the EDR test rule, custom YARA/Sigma import, passphrase-protected tamper settings and uninstall. Runners cannot load test-signed drivers, so this covers the agent in degraded (ETW) mode; kernel features need a test-signing VM. To build locally you need:
 
 * Visual Studio 2022 with *Desktop development with C++*, the **Windows Driver Kit** (WDK 10.0.26100+) and the Spectre-mitigated libraries

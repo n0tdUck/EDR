@@ -8,3 +8,5 @@ installer/Rules.wxs
 .vs/
 *.aps
 __pycache__/
+/.ci-vcpkg/
+/.ci-sign/
