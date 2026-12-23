@@ -31,6 +31,7 @@
 #include "scanner.h"
 #include "storage.h"
 #include "telemetry.h"
+#include "updater.h"
 #include "yara_engine.h"
 
 namespace bastion::agent {
@@ -146,6 +147,7 @@ private:
     std::unique_ptr<FileScanService> fileScan_;
     std::unique_ptr<MemoryScanner> memory_;
     std::unique_ptr<AmsiServer> amsi_;
+    Updater updater_;
     std::atomic<uint32_t> scanGeneration_{1};   // driver verdict cache generation
     IpcServer ipc_;
 

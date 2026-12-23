@@ -132,6 +132,8 @@ typedef struct _BST_GLOBALS {
     PFLT_PORT       ServerPort;
     PFLT_PORT       ClientPort;
     HANDLE          ClientProcessId;
+    HANDLE volatile StartingAgentPid;    /* agent created by the SCM, until it connects or exits */
+    HANDLE volatile StartingAgentParent; /* services.exe instance that created it */
     PFLT_PORT       ScanServerPort;
     PFLT_PORT       ScanClientPort;
 
@@ -245,6 +247,9 @@ NTSTATUS BstDuplicateString(_Out_ PUNICODE_STRING Dest, _In_ PCUNICODE_STRING So
 VOID     BstFreeString(_Inout_ PUNICODE_STRING Str);
 NTSTATUS BstGetProcessImageName(_In_ PEPROCESS Process, _Outptr_ PUNICODE_STRING *Name);
 NTSTATUS BstGetProcessImageNameById(_In_ HANDLE ProcessId, _Outptr_ PUNICODE_STRING *Name);
+BOOLEAN BstCurrentProcessIsCsrss(VOID);
+/* Exported by ntoskrnl since Windows 8.1, but missing from the WDK headers. */
+NTKERNELAPI BOOLEAN PsIsProtectedProcessLight(_In_ PEPROCESS Process);
 BOOLEAN  BstIsPathPrefix(_In_ PCUNICODE_STRING Prefix, _In_ PCUNICODE_STRING Path);
 BOOLEAN  BstEndsWithInsensitive(_In_ PCUNICODE_STRING Str, _In_ PCWSTR Suffix);
 BOOLEAN  BstContainsInsensitive(_In_ PCUNICODE_STRING Str, _In_ PCWSTR NeedleLower);

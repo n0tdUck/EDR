@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never interrupt the default branch: it publishes updates.
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
 
 jobs:
   # Fast, portable checks: Sigma engine + rule corpus, YARA rules, rule hygiene.
@@ -115,3 +116,50 @@ jobs:
           name: smoke-test-logs
           path: out/smoke
           if-no-files-found: ignore
+
+  # Offers the build to installed agents (docs/RELEASING.md, "Automatic updates").
+  # The environment "update-publish" releases the signing key to the default branch only.
+  publish:
+    needs: [rules-and-engine, windows]
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: windows-2022
+    environment: update-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the tested installer
+        uses: actions/download-artifact@v4
+        with:
+          name: BastionEndpointSecurity-msi
+          path: dist
+
+      - name: Sign the update information
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $msi = @(Get-ChildItem dist -Filter *.msi)
+          if ($msi.Count -ne 1) { throw "expected one installer, found $($msi.Count)" }
+          ./scripts/New-UpdateManifest.ps1 -Msi $msi[0].FullName -DriverSigning test -Output dist/update.json
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $msi = Get-ChildItem dist -Filter *.msi
+          $version = $msi.Name -replace '^BastionEndpointSecurity-(.+)-x64\.msi$', '$1'
+          $cer = Get-Item dist/BastionTestSigning.cer
+          $sums = foreach ($f in $msi, $cer, (Get-Item dist/update.json)) {
+              "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $($f.Name)"
+          }
+          Set-Content dist/SHA256SUMS.txt $sums
+          $notes = "Automatic build of $env:GITHUB_SHA. The kernel driver is test-signed: use it only on PCs in Windows test mode."
+          # A draft becomes visible only when every file is uploaded, so agents never see half a release.
+          gh release create "v$version" --draft --target $env:GITHUB_SHA --title "Bastion $version" --notes $notes `
+              $msi.FullName $cer.FullName dist/update.json dist/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw "creating the release failed" }
+          gh release edit "v$version" --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "publishing the release failed" }

@@ -46,9 +46,10 @@ add_library(bastion_common STATIC
   src/common/text.cpp
   src/common/winutil.cpp
   src/common/ipc.cpp
-  src/common/exploit_protection.cpp)
+  src/common/exploit_protection.cpp
+  src/common/update_manifest.cpp)
 target_include_directories(bastion_common PUBLIC src)
-target_link_libraries(bastion_common PUBLIC nlohmann_json::nlohmann_json shell32 ole32 advapi32)
+target_link_libraries(bastion_common PUBLIC nlohmann_json::nlohmann_json shell32 ole32 advapi32 bcrypt)
 
 add_library(bastion_sigma STATIC src/sigma/sigma.cpp)
 target_link_libraries(bastion_sigma PUBLIC bastion_common ${YAMLCPP_TARGET})
@@ -73,6 +74,7 @@ add_executable(BastionAgent
   src/agent/remediation.cpp
   src/agent/scanner.cpp
   src/agent/storage.cpp
+  src/agent/updater.cpp
   src/agent/yara_engine.cpp
   src/agent/BastionAgent.rc)
 target_link_libraries(BastionAgent PRIVATE
@@ -90,9 +92,10 @@ target_link_libraries(BastionAmsi PRIVATE ole32)
 add_executable(bastionctl
   src/ctl/main.cpp
   src/ctl/driver_setup.cpp
+  src/ctl/fetch.cpp
   src/ctl/bastionctl.rc
   src/ctl/bastionctl.manifest)
-target_link_libraries(bastionctl PRIVATE bastion_common fltlib)
+target_link_libraries(bastionctl PRIVATE bastion_common fltlib winhttp)
 
 # ---------------------------------------------------------------- management console
 add_executable(BastionConsole WIN32
@@ -127,6 +130,13 @@ enable_testing()
 add_executable(sigma_tests tests/sigma_tests.cpp)
 target_link_libraries(sigma_tests PRIVATE bastion_sigma)
 add_test(NAME sigma COMMAND sigma_tests ${CMAKE_SOURCE_DIR}/rules/sigma ${CMAKE_SOURCE_DIR}/tests/sigma_samples.yml)
+add_executable(update_tests tests/update_tests.cpp)
+target_link_libraries(update_tests PRIVATE bastion_common)
+add_test(NAME update COMMAND update_tests)
+# PSModulePath: under PowerShell 7, Windows PowerShell would inherit that version's modules.
+add_test(NAME update_signing_script
+  COMMAND ${CMAKE_COMMAND} -E env --unset=PSModulePath powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/update_signing.ps1
+          -Verifier $<TARGET_FILE:update_tests>)
 
 # ---------------------------------------------------------------- developer tools
 option(BASTION_BUILD_TOOLS "Build developer tools (console mock agent)" ON)

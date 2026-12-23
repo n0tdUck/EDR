@@ -79,6 +79,24 @@ static PACCESS_MASK BstDesiredAccess(_In_ POB_PRE_OPERATION_INFORMATION Info, _O
     return &Info->Parameters->DuplicateHandleInformation.DesiredAccess;
 }
 
+/* Two parts of Windows need full handles to a protected process:
+ *   - csrss.exe, always: it registers every new Win32 process and thread, and
+ *     impersonates a thread that starts another program. Without its handles
+ *     the agent could not be created ("access denied") nor start programs. It is
+ *     itself a protected process, so administrators cannot misuse it.
+ *   - services.exe, while it starts the agent: it creates it suspended and must
+ *     resume it. Only the instance that created the agent is exempt, and only
+ *     until the agent connects to the driver.
+ * Process creation is reported before these handles are made, so without the
+ * exceptions the agent could not start while protection is on (every boot). */
+static BOOLEAN BstIsSystemAccess(_In_ HANDLE SourcePid, _In_ HANDLE TargetPid)
+{
+    if (TargetPid != NULL && g_Bst.StartingAgentPid == TargetPid && g_Bst.StartingAgentParent == SourcePid) {
+        return TRUE;
+    }
+    return BstCurrentProcessIsCsrss();
+}
+
 /* process_access telemetry: handles to watched processes (LSASS) that allow
  * reading or changing their memory or threads. */
 static VOID BstObserveProcessAccess(_In_ POB_PRE_OPERATION_INFORMATION Info)
@@ -126,7 +144,7 @@ static OB_PREOP_CALLBACK_STATUS BstPreProcessHandle(_In_ PVOID Context, _Inout_ 
         return OB_PREOP_SUCCESS;
     }
     currentPid = PsGetCurrentProcessId();
-    if (currentPid == targetPid || BstIsProtectedPid(currentPid)) {
+    if (currentPid == targetPid || BstIsProtectedPid(currentPid) || BstIsSystemAccess(currentPid, targetPid)) {
         return OB_PREOP_SUCCESS;
     }
 
@@ -160,7 +178,7 @@ static OB_PREOP_CALLBACK_STATUS BstPreThreadHandle(_In_ PVOID Context, _Inout_ P
         return OB_PREOP_SUCCESS;
     }
     currentPid = PsGetCurrentProcessId();
-    if (currentPid == targetPid || BstIsProtectedPid(currentPid)) {
+    if (currentPid == targetPid || BstIsProtectedPid(currentPid) || BstIsSystemAccess(currentPid, targetPid)) {
         return OB_PREOP_SUCCESS;
     }
 

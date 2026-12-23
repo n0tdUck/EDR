@@ -136,7 +136,21 @@ The product still installs and runs in **degraded mode**:
 * Processes are killed right after they start instead of being blocked, and there is no self-protection.
 * The console shows *Kernel sensor: Not loaded* with the reason.
 
-## Upgrading
+## Updating with one click
+
+In the console, open *Settings* and click **Update** in the *Agent* card. The same from a command line:
+
+```powershell
+bastionctl update
+```
+
+The agent looks for a newer version on GitHub Releases, checks its signature and checksum, and installs it. Protection is suspended during the installation and returns with the new agent. No passphrase is needed. The console reopens by itself. If Windows must be restarted to finish, the console says so; it never restarts the PC.
+
+* The PC needs HTTPS access to `github.com` and `*.githubusercontent.com`. A proxy set for the whole system is used.
+* Automatic builds contain a test-signed driver. The agent refuses them unless Windows is in test mode.
+* If an update fails, the previous version stays installed. Details are in `C:\ProgramData\Bastion\Logs\update.log`.
+
+## Upgrading by hand
 
 Install the newer MSI over the old one. When a passphrase is set, pass it:
 

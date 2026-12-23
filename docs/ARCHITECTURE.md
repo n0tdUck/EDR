@@ -76,9 +76,20 @@ The protected paths and the agent image are read at boot from `HKLM\SYSTEM\Curre
 Only one client may connect to `\BastionPort` at a time, and the driver verifies it at connect time:
 
 1. The client's image must be the configured `AgentImage`, which is protected by the file rules above.
-2. The client must have been created by `services.exe` after the driver loaded, or have existed before the driver loaded (upgrade without reboot). The driver tracks this with a small table of trust candidates filled by the process notify routine.
+2. The client must have been created by `services.exe` after the driver loaded, or have existed before the driver loaded (upgrade without reboot). The driver tracks this with a small table of trust candidates filled by the process notify routine. Until such an agent connects, handles that its creator, `services.exe`, opens to it keep their full access, because it must resume the suspended process. The genuine `csrss.exe`, itself a protected process, always keeps full access: it registers every new Win32 process and thread, and impersonates threads that start programs.
 
 An administrator therefore cannot copy the agent binary elsewhere, start it by hand and take over the port. `DevMode=1`, set with the MSI property `DEV_MODE=1`, relaxes check 2 for development machines only.
+
+### Software updates
+
+`src/agent/updater.cpp` runs in the agent, on request of a trusted client only (`update.start`).
+
+1. It reads `update.json` from the latest GitHub release over HTTPS. The file holds a manifest (product, version, file name, size, SHA-256, driver signing type) and an ECDSA P-256 signature over it, checked with the public keys in `src/common/update_key.h`. GitHub itself is therefore not trusted. The network part runs in a helper process, `bastionctl fetch`: TLS cannot work inside the agent, because Windows sets it up through `lsass.exe`, which would need write access to the agent's memory, and the driver grants that to nobody.
+2. It continues only for a higher version, so an old signed release cannot be used to downgrade. It refuses a test-signed driver when Windows is not in test mode, because the PC would lose its kernel sensor.
+3. It downloads the MSI to `Updates` in the data folder (SYSTEM and administrators only) and checks size and hash through a handle that prevents changes until the installation ends.
+4. It enters maintenance mode and starts `msiexec` with Restart Manager disabled, which would otherwise close programs that have the AMSI provider loaded.
+
+The signature replaces the passphrase: an update can only bring a newer signed version, not remove protection. The installer replaces the agent, so the next agent reads `Updates\pending.json`, waits for the installer's exit code and reports the result.
 
 ### Real-time file scanning
 

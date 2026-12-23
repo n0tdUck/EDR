@@ -55,6 +55,37 @@ The tag pipeline builds and tests, and `release:driver-cab` produces
    registry `bastion-endpoint-security/<version>` and creates the GitLab Release with
    the CHANGELOG notes.
 
+## Automatic updates (GitHub)
+
+Independent of the tagged releases above, `.github/workflows/build.yml` publishes every push to
+the default branch that passes all tests: release `v<version>.<run number>` with the MSI, the
+signed `update.json`, checksums and the test certificate. The **Update** button installs the
+release marked *latest*. Pull requests and other branches are built but never published.
+
+The MSI version has room for run numbers up to 999 per patch version; the build stops with a
+message when it is time to run `scripts/bump_version.ps1`.
+
+### Creating the update key (once)
+
+Agents install only packages signed with the update key. With `gh` signed in as a repository admin:
+
+```powershell
+.\scripts\New-UpdateKey.ps1 -BackupFile E:\bastion-update-key.txt
+```
+
+This stores the private key as the secret `UPDATE_SIGNING_KEY` of the environment
+`update-publish`, which only the default branch can use, and writes the public key to
+`src/common/update_key.h`. Commit that file and keep the backup offline.
+
+### Changing the update key
+
+1. Put the new public key in `BST_UPDATE_KEY_NEXT`, and publish while still signing with the old key.
+2. When all PCs have that version, replace the secret, move the new key to `BST_UPDATE_KEY_PRIMARY`
+   and empty `BST_UPDATE_KEY_NEXT`.
+
+If the key is lost, PCs need one update by hand. If it leaks, change it at once: whoever has it
+and can publish releases in the repository can install software on every PC.
+
 ## Hotfixes
 
 Branch `release/1.1.x` from the tag, fix, bump to `1.1.1`, merge back to `main`

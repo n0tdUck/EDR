@@ -2,7 +2,7 @@
 #pragma once
 
 #define BST_VERSION_MAJOR 1
-#define BST_VERSION_MINOR 0
+#define BST_VERSION_MINOR 1
 #define BST_VERSION_PATCH 0
 #ifndef BST_VERSION_BUILD
 #define BST_VERSION_BUILD 0  /* overridden by the build (CI run number) */

@@ -110,9 +110,9 @@ rule Bastion_Script_Offensive_Framework
         $f6 = "Invoke-Kerberoast" ascii wide nocase
         $f7 = "Invoke-DCSync" ascii wide nocase
         $f8 = "Get-Keystrokes" ascii wide nocase
-        $fn = "function " ascii wide nocase
+        $decl = "function " ascii wide nocase
     condition:
-        $fn and 1 of ($f*)
+        $decl and 1 of ($f*)
 }
 
 rule Bastion_Script_Download_Cradle

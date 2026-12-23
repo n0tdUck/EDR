@@ -329,6 +329,8 @@ static NTSTATUS BstPortConnect(_In_ PFLT_PORT ClientPort, _In_opt_ PVOID ServerP
     g_Bst.ClientProcessId = pid;
     g_Bst.ClientPort = ClientPort;
     BstAddProtectedPid(pid);
+    /* The agent runs: the Service Control Manager needs no more access to it. */
+    InterlockedCompareExchangePointer(&g_Bst.StartingAgentPid, NULL, pid);
     BST_LOG("agent connected, pid %u", (ULONG)(ULONG_PTR)pid);
     KeSetEvent(&g_Bst.QueueEvent, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;

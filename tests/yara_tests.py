@@ -7,6 +7,7 @@ detected files are deleted automatically, false positives are treated as
 failures, and the repository itself is scanned as a smoke test.
 """
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -79,6 +80,9 @@ SCRIPT_POSITIVES = {
     "cradle.js": (b"var x=new ActiveXObject('Msxml2.XMLHTTP'); /* Invoke-WebRequest | IEX */", "Bastion_Script_Download_Cradle"),
 }
 SCRIPT_NEGATIVES = {
+    # An ordinary script that only defines functions.
+    "functions.ps1": b"function Get-Total($Items) { ($Items | Measure-Object -Sum).Sum }\r\nfunction Write-Text($Path, $Text) { Set-Content $Path $Text }\r\n",
+    "functions-utf16.ps1": u16("function Get-Total($Items) { ($Items | Measure-Object -Sum).Sum }\r\n"),
     "admin.ps1": u16("Get-Service | Where-Object Status -eq Running | Export-Csv services.csv; "
                      "Invoke-WebRequest https://example.com/file.zip -OutFile file.zip"),
     "docs.ps1": u16("# This module detects Invoke-Mimikatz usage and AmsiUtils tampering in logs."),
@@ -109,10 +113,25 @@ def run_yara(rules_file, target):
     return hits
 
 
+def wildcard_overlaps():
+    """Rules whose condition requires $x and also "of ($p*)" where $p* includes $x: $x alone then satisfies both."""
+    found = []
+    for path in sorted(RULES.glob("*.yar")):
+        for m in re.finditer(r"^(?:private |global )*rule (\w+).*?^}", path.read_text(), re.M | re.S):
+            for branch in re.split(r"\bor\b", m.group(0).rsplit("condition:", 1)[1]):
+                alone = set(re.findall(r"\$\w+\b(?!\*)", branch))
+                for prefix in re.findall(r"\$\w*(?=\*)", branch):
+                    found += [(path.name, m.group(1), s, prefix + "*") for s in sorted(alone) if s.startswith(prefix)]
+    return found
+
+
 def main():
     if not shutil.which("yara"):
         raise SystemExit("yara command line tool not found")
     failures = 0
+    for file, rule, string, wildcard in wildcard_overlaps():
+        failures += 1
+        print(f"FAIL {file} {rule}: {wildcard} also matches {string}, which the condition requires separately")
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         combined = tmp / "all.yar"

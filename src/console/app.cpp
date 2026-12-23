@@ -282,7 +282,7 @@ void App::WorkerLoop() {
             std::string err;
             if (client_.Connect(1500, &err)) {
                 json ignored;
-                client_.Call("subscribe", json{{"topics", {"process", "threat", "scan", "rules", "status"}}}, ignored);
+                client_.Call("subscribe", json{{"topics", {"process", "threat", "scan", "rules", "status", "update"}}}, ignored);
                 connected_ = true;
                 connectError_.clear();
                 PostMessageW(hwnd_, WM_APP_CONNECTION, 1, 0);
@@ -337,9 +337,59 @@ void App::RefreshStatus() {
         statusPending_ = false;
         if (ok) {
             status_ = data;
+            if (ReopenAfterUpdate()) return;
             Invalidate();
         }
     });
+}
+
+// ----------------------------------------------------------------------- software update
+
+void App::StartUpdate() {
+    Request("update.start", json::object(), [this](bool ok, const json& data, const std::string& e) {
+        if (ok) OnUpdateStatus(data);
+        else Toast(text::Widen(e), ToastKind::Error);
+    });
+}
+
+void App::RefreshUpdate() {
+    if (updatePending_ || !connected_) return;
+    updatePending_ = true;
+    Request("update.status", json::object(), [this](bool ok, const json& data, const std::string&) {
+        updatePending_ = false;
+        if (ok) OnUpdateStatus(data);
+    });
+}
+
+// Once the agent is another version, this console was replaced as well. Its
+// file has been renamed, so the agent no longer trusts it and answers little
+// more than "status": reopen as the installed console, which waits for this one
+// to close. That one never does this itself, so it cannot repeat.
+bool App::ReopenAfterUpdate() {
+    const std::wstring& dir = win::Paths().installDir;
+    std::string version = S(status_, "version");
+    if (afterUpdate_ || version.empty() || version == BST_VERSION_STRING || !win::PathStartsWith(win::ModulePath(), dir))
+        return false;
+    afterUpdate_ = true;    // one attempt
+    std::wstring exe = win::JoinPath(dir, L"BastionConsole.exe");
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), L"--after-update", dir.c_str(),
+                                                SW_SHOWNORMAL)) > 32) {
+        DestroyWindow(hwnd_);
+        return true;
+    }
+    Toast(L"Bastion was updated. Close and reopen this window.", ToastKind::Warning);
+    return false;
+}
+
+void App::OnUpdateStatus(const json& status) {
+    bool wasBusy = update_.value("busy", false);
+    update_ = status;
+    std::string state = S(status, "state");
+    if (wasBusy && !status.value("busy", false)) {
+        ToastKind kind = state == "failed" ? ToastKind::Error : state == "current" ? ToastKind::Info : ToastKind::Success;
+        Toast(state == "failed" ? L"Update failed: " + W(status, "message") : W(status, "message"), kind);
+    }
+    Invalidate();
 }
 
 void App::OnAgentEvent(const std::string& topic, const json& data) {
@@ -350,6 +400,8 @@ void App::OnAgentEvent(const std::string& topic, const json& data) {
         RefreshStatus();
     } else if (topic == "rules") {
         RefreshStatus();
+    } else if (topic == "update") {
+        OnUpdateStatus(data);
     }
     for (auto& p : pages_) p->OnEvent(topic, data);
     Invalidate();
@@ -880,6 +932,7 @@ LRESULT App::HandleMessageUnsafe(UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == kTickTimer) {
                 ++tick_;
                 if (tick_ % 3 == 0) RefreshStatus();
+                if (update_.value("busy", false)) RefreshUpdate();
                 if (connected_) pages_[current_]->OnTick();
                 if (!toasts_.empty()) Invalidate();
             } else if (wp == kAnimTimer) {
@@ -913,6 +966,8 @@ LRESULT App::HandleMessageUnsafe(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_CONNECTION:
             if (wp == 1) {
                 RefreshStatus();
+                updatePending_ = false;
+                RefreshUpdate();
                 pages_[current_]->OnShow();
             }
             Invalidate();

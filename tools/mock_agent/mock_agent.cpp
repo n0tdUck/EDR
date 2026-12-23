@@ -4,7 +4,7 @@
 // with synthetic data from fixtures.json (see gen_fixtures.py), and streams
 // live process events. No driver, YARA or database required.
 //
-//   mock_agent.exe [fixtures.json] [--scan-running]
+//   mock_agent.exe [fixtures.json] [--scan-running] [--update=done|current|failed]
 #include "../../src/common/winutil.h"
 
 #include <atomic>
@@ -14,6 +14,7 @@
 
 #include "../../src/agent/ipc_server.h"
 #include "../../src/agent/log.h"
+#include "../../src/common/bastion_version.h"
 #include "../../src/common/text.h"
 
 using namespace bastion;
@@ -24,6 +25,8 @@ namespace {
 json g_fx;
 std::atomic<bool> g_stop{false};
 bool g_scanRunning = false;
+std::atomic<ULONGLONG> g_updateStarted{0};
+std::string g_updateResult = "done";
 
 json Filtered(const json& items, const std::string& status, const std::string& search) {
     json out = json::array();
@@ -126,6 +129,24 @@ json Handle(const std::string& cmd, const json& args) {
     }
     if (cmd == "tamper.set" || cmd == "passphrase.set" || cmd == "maintenance" || cmd == "maintenance.end")
         return json::object();
+    if (cmd == "update.start") {
+        g_updateStarted = GetTickCount64();
+        return Handle("update.status", json::object());
+    }
+    if (cmd == "update.status") {
+        json u = {{"state", "idle"}, {"busy", false}, {"message", ""}, {"version", ""}, {"percent", 0},
+                  {"current", BST_VERSION_STRING}};
+        if (!g_updateStarted) return u;
+        const int64_t ms = static_cast<int64_t>(GetTickCount64() - g_updateStarted);
+        u["busy"] = true;
+        if (ms < 3000) u["state"] = "checking";
+        else if (g_updateResult == "current") u.update({{"state", "current"}, {"busy", false}, {"message", "Bastion is up to date (" BST_VERSION_STRING ")"}});
+        else if (ms < 13000) u.update({{"state", "downloading"}, {"version", "9.9.0.1"}, {"percent", (ms - 3000) / 100}});
+        else if (g_updateResult == "failed") u.update({{"state", "failed"}, {"busy", false}, {"message", "the downloaded file does not match its checksum; try again"}});
+        else if (ms < 18000) u.update({{"state", "installing"}, {"version", "9.9.0.1"}, {"percent", 100}});
+        else u.update({{"state", "done"}, {"busy", false}, {"message", "Updated to 9.9.0.1. Restart Windows to finish."}});
+        return u;
+    }
     throw agent::IpcError("unknown command '" + cmd + "'");
 }
 
@@ -136,6 +157,7 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if (a == L"--scan-running") g_scanRunning = true;
+        else if (a.rfind(L"--update=", 0) == 0) g_updateResult = text::Narrow(a.substr(9));
         else path = a;
     }
     std::string raw;

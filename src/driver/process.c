@@ -132,6 +132,23 @@ static BOOLEAN BstIsServicesExe(_In_ HANDLE ProcessId)
     return result;
 }
 
+/* The current process is the real csrss.exe: right path, and a protected
+ * process, which code that merely copies the name cannot be. */
+BOOLEAN BstCurrentProcessIsCsrss(VOID)
+{
+    PUNICODE_STRING name = NULL;
+    BOOLEAN result = FALSE;
+
+    if (!PsIsProtectedProcessLight(PsGetCurrentProcess())) {
+        return FALSE;
+    }
+    if (NT_SUCCESS(BstGetProcessImageName(PsGetCurrentProcess(), &name)) && name != NULL) {
+        result = BstEndsWithInsensitive(name, L"\\Windows\\System32\\csrss.exe");
+        ExFreePool(name);
+    }
+    return result;
+}
+
 static VOID BstAddTrustCandidate(_In_ HANDLE ProcessId, _In_ LONGLONG CreateTime)
 {
     KIRQL irql;
@@ -321,6 +338,9 @@ static VOID BstOnProcessCreate(_In_ PEPROCESS Process, _In_ HANDLE ProcessId,
      * trust candidate and is protected from the very first moment. */
     if (imageName != NULL && BstIsAgentImage(imageName) && BstIsServicesExe(creatorPid)) {
         BstAddTrustCandidate(ProcessId, createTime);
+        /* Must precede BstAddProtectedPid: see BstIsSystemAccess. */
+        InterlockedExchangePointer(&g_Bst.StartingAgentParent, creatorPid);
+        InterlockedExchangePointer(&g_Bst.StartingAgentPid, ProcessId);
         BstAddProtectedPid(ProcessId);
         flags |= BST_PROC_FLAG_PROTECTED_AGENT;
     }
@@ -395,6 +415,7 @@ static VOID BstOnProcessExit(_In_ PEPROCESS Process, _In_ HANDLE ProcessId)
 
     BstRemoveProtectedPid(ProcessId);
     BstRemoveTrustCandidate(ProcessId);
+    InterlockedCompareExchangePointer(&g_Bst.StartingAgentPid, NULL, ProcessId);
 
     entry = BstAllocateEvent(sizeof(BST_PROCESS_EXIT_EVENT), BstEventProcessExit);
     if (entry == NULL) {
