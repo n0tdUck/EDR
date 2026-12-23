@@ -391,9 +391,45 @@ private:
         return h;
     }
 
+    // One click checks, downloads and installs the newest version.
+    void UpdateRow(UI& ui, float x, float y, float w) {
+        const json& u = app_.Update();
+        std::string state = S(u, "state");
+        bool busy = u.value("busy", false);
+        int percent = static_cast<int>(I(u, "percent"));
+        std::wstring version = W(u, "version");
+        std::wstring label = L"Update";
+        std::wstring detail = L"Downloads and installs the newest version.";
+        D2D1_COLOR_F color = theme::kTextSecondary;
+        if (busy && state == "checking") {
+            label = L"Checking\x2026";
+            detail = L"Looking for a newer version.";
+        } else if (busy && state == "downloading") {
+            label = L"Downloading " + std::to_wstring(percent) + L"%";
+            detail = L"Downloading version " + version + L".";
+        } else if (busy) {
+            label = L"Installing\x2026";
+            detail = L"Installing version " + version + L". This window reconnects by itself.";
+        } else if (!W(u, "message").empty()) {
+            detail = W(u, "message");
+            if (state == "failed") color = theme::kDanger;
+            if (state == "done") color = theme::kSuccess;
+        }
+        constexpr float kButton = 170;
+        ui.g.Text(L"Software update", Rect{x, y, w - kButton - 12, 20}, theme::kText, 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        TextStyle ts;
+        ts.size = 12.0f;
+        ts.wrap = true;
+        ts.valign = Align::Leading;
+        ui.g.Text(detail, Rect{x, y + 21, w - kButton - 12, 52}, color, ts);
+        if (ui.Button(MakeId("set-update"), Rect{x + w - kButton, y, kButton, 34}, label, ButtonStyle::Primary, icon::kRefresh,
+                      !busy))
+            app_.StartUpdate();
+    }
+
     float AgentCard(UI& ui, Rect r, const json& st, const json& policy) {
         float x = r.x + 20, w = r.w - 40;
-        float h = 76 + 436;
+        float h = 76 + 436 + 84;
         r.h = h;
         ui.Card(r);
         float y = r.y + CardHeader(ui, r, icon::kChip, L"Agent", L"Sensor health and data retention");
@@ -441,6 +477,8 @@ private:
             y += 50;
         }
         y += 8;
+        UpdateRow(ui, x, y, w);
+        y += 84;
         ui.g.Text(L"Event retention", Rect{x, y, w, 20}, theme::kText, 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         y += 26;
         static const int kDays[] = {7, 14, 30, 90};

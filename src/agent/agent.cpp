@@ -154,6 +154,7 @@ bool Agent::Start(std::string* error) {
 
     pipeline_ = std::thread([this] { PipelineLoop(); });
     ConfigureServiceRecovery();
+    if (Updater::InstallerRunning()) maintenanceUntil_ = win::NowUnixMs() + 30 * 60000;  // until endInstall
     ConnectSensors();
 
     DWORD devMode = 0;
@@ -168,6 +169,8 @@ bool Agent::Start(std::string* error) {
     amsi_ = std::make_unique<AmsiServer>(*this);
     if (!amsi_->Start(&err)) LOGW("AMSI channel unavailable: %s", err.c_str());
     ApplyExploitProtection();
+    updater_.Start({[this] { EnterMaintenance(30); }, [this] { LeaveMaintenance(); },
+                    [this](const json& status) { Broadcast("update", status); }});
     scheduler_ = std::thread([this] { SchedulerLoop(); });
     ruleWatcher_ = std::thread([this] { RuleWatcherLoop(); });
     LOGI("agent started");
@@ -178,6 +181,7 @@ void Agent::Stop() {
     if (stopping_.exchange(true)) return;
     LOGI("agent stopping");
     if (stopEvent_) SetEvent(stopEvent_.Get());
+    updater_.Stop();
     ipc_.Stop();
     if (amsi_) amsi_->Stop();
     if (scheduler_.joinable()) scheduler_.join();
@@ -1239,10 +1243,7 @@ void Agent::SetTamperProtection(bool enabled) {
 void Agent::EnterMaintenance(int minutes) {
     minutes = std::clamp(minutes, 1, 120);
     maintenanceUntil_ = win::NowUnixMs() + int64_t(minutes) * 60000;
-    if (driverConnected_) {
-        driver_.SetProtection(0, false);
-        driver_.SetVerdictMode(false, 0);
-    }
+    ApplyDriverPolicy();
     LOGW("maintenance mode for %d minutes: self-protection suspended, service stop allowed", minutes);
     if (onControlsChanged_) onControlsChanged_();
 }
@@ -1651,6 +1652,15 @@ json Agent::HandleRequest(const std::string& cmd, const json& args, bool trusted
     if (cmd == "maintenance.end") {
         LeaveMaintenance();
         return json::object();
+    }
+
+    // ---- software update. No passphrase: the package signature is the
+    // authorization, and only a newer version can be installed.
+    if (cmd == "update.status") return updater_.Status();
+    if (cmd == "update.start") {
+        std::string error;
+        if (!updater_.Begin(&error)) throw IpcError(error);
+        return updater_.Status();
     }
     if (cmd == "driver.reconnect") {
         if (!driverConnected_) ConnectDriver();

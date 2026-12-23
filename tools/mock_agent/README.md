@@ -7,7 +7,7 @@ and streams live process events.
 
 ```powershell
 python tools\mock_agent\gen_fixtures.py out\build\Release\fixtures.json
-out\build\Release\bastion_mock_agent.exe out\build\Release\fixtures.json [--scan-running]
+out\build\Release\bastion_mock_agent.exe out\build\Release\fixtures.json [--scan-running] [--update=done|current|failed]
 out\build\Release\BastionConsole.exe
 ```
 

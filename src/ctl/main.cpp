@@ -11,6 +11,7 @@
 #include "../common/text.h"
 #include "../common/exploit_protection.h"
 #include "driver_setup.h"
+#include "fetch.h"
 
 using namespace bastion;
 using json = nlohmann::json;
@@ -90,6 +91,9 @@ void Usage() {
         "  maintenance end                     end maintenance mode, restore protection\n\n"
         "Exploit protection\n"
         "  mitigations status | mitigations reset   applied Windows mitigations / revert them\n\n"
+        "Software update\n"
+        "  update                              download and install the newest version\n"
+        "  update status                       state of the current or last update\n\n"
         "Kernel sensor\n"
         "  driver status | driver reconnect\n"
         "  driver install --install-dir DIR [--data-dir DIR] [--dev] | driver uninstall\n\n"
@@ -482,6 +486,60 @@ int CmdMaintenance(const Args& a) {
     return 0;
 }
 
+int CmdUpdate(const Args& a) {
+    json s;
+    if (a.positional.size() > 1) {
+        if (a.positional[1] != "status") {
+            fprintf(stderr, "usage: bastionctl update | update status\n");
+            return 2;
+        }
+        if (!Connect() || !Call("update.status", json::object(), s)) return 1;
+        printf("%s %s\n", Str(s, "state").c_str(), Str(s, "message").c_str());
+        return 0;
+    }
+    if (!Connect() || !Call("update.start", json::object(), s)) return 1;
+    std::string shown;
+    ULONGLONG lostSince = 0;
+    for (;;) {
+        std::string state = Str(s, "state");
+        std::string line = state == "downloading" ? "Downloading " + Str(s, "version") + ": " + Str(s, "percent") + "%"
+                           : state == "installing" ? "Installing " + Str(s, "version") + "..."
+                                                   : "Checking for a newer version...";
+        if (!s.value("busy", false)) {
+            printf("%s\n", Str(s, "message").c_str());
+            return state == "failed" ? 1 : 0;
+        }
+        if (line != shown) printf("%s\n", (shown = line).c_str());
+        fflush(stdout);
+        // The agent is replaced during the installation: reconnect to the new one.
+        for (;;) {
+            Sleep(1000);
+            std::string err;
+            if ((g_client.Connected() || g_client.Connect(2000, &err)) &&
+                g_client.Call("update.status", json::object(), s, &err, 10000)) {
+                lostSince = 0;
+                break;
+            }
+            // This program was replaced as well. Its file has been renamed, so the
+            // new agent does not trust it and answers only "status".
+            json agent;
+            if (g_client.Connected() && g_client.Call("status", json::object(), agent, &err, 10000)) {
+                std::string version = Str(agent, "version");
+                if (version != BST_VERSION_STRING) {
+                    printf("Updated to %s. See 'bastionctl update status'.\n", version.c_str());
+                    return 0;
+                }
+            }
+            g_client.Close();
+            if (!lostSince) lostSince = GetTickCount64();
+            if (GetTickCount64() - lostSince > 10 * 60 * 1000) {
+                fprintf(stderr, "error: the agent did not come back; see Logs\\update.log\n");
+                return 1;
+            }
+        }
+    }
+}
+
 int CmdMitigations(const Args& a) {
     std::string sub = a.positional.size() > 1 ? a.positional[1] : "status";
     if (sub == "reset") {
@@ -620,6 +678,8 @@ int wmain(int argc, wchar_t** argv) {
         if (cmd == "tamper") return CmdTamper(a);
         if (cmd == "passphrase") return CmdPassphrase(a);
         if (cmd == "maintenance") return CmdMaintenance(a);
+        if (cmd == "update") return CmdUpdate(a);
+        if (cmd == "fetch" && a.positional.size() == 2) return ctl::Fetch(a.positional[1]);  // used by the agent
         if (cmd == "driver") return CmdDriver(a);
         if (cmd == "test") return CmdTest(a);
         if (cmd == "version") {

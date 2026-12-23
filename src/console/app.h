@@ -84,6 +84,10 @@ public:
     bool Connected() const { return connected_; }
     const json& Status() const { return status_; }
     void RefreshStatus();
+    // Software update: last known state from the agent ("update.status").
+    const json& Update() const { return update_; }
+    void StartUpdate();
+    void SetAfterUpdate() { afterUpdate_ = true; }  // started by the previous version
 
     void Navigate(int page);
     void OpenThreat(int64_t id);
@@ -118,6 +122,9 @@ private:
     void WorkerLoop();
     void OnAgentEvent(const std::string& topic, const json& data);
     void ApplyDarkTitleBar();
+    void RefreshUpdate();
+    void OnUpdateStatus(const json& status);
+    bool ReopenAfterUpdate();
     float ToDip(int px) const;
 
     HWND hwnd_ = nullptr;
@@ -148,6 +155,9 @@ private:
     std::string connectError_;
     json status_ = json::object();
     bool statusPending_ = false;
+    json update_ = json::object();
+    bool updatePending_ = false;
+    bool afterUpdate_ = false;
     int tick_ = 0;
 
     struct ToastItem {

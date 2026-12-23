@@ -7,8 +7,12 @@ also its GitLab Release notes; `scripts/bump_version.ps1` opens a new section.
 
 ## [Unreleased]
 
-### Added
+## [1.1.0] - 2026-12-23
 
+### Added
+- **Update** button (console, *Settings*) and `bastionctl update`: the agent downloads the newest
+  version from GitHub Releases, checks its signature and checksum, and installs it.
+- Every build of the default branch that passes all tests is published as a signed update.
 - GitLab CI/CD pipeline built from the shared ci-templates components: Windows build
   and tests, test-signed MSI, smoke test, nightly kernel-mode test in a Hyper-V VM
   with Driver Verifier, optional CodeQL with the Windows driver suite, and a tag-driven
@@ -24,6 +28,16 @@ also its GitLab Release notes; `scripts/bump_version.ps1` opens a new section.
 - `scripts/build.ps1` runs under Windows PowerShell 5.1 as well as PowerShell 7,
   accepts complete signtool arguments (`-SignToolArgs`), and uses WiX from the
   repository's .NET tool manifest when it is not installed globally.
+
+### Fixed
+
+- YARA rule `Bastion_Script_Offensive_Framework` matched, and AMSI therefore blocked, any
+  PowerShell script that declares a function. `Bastion_Webshell_ASPX_Command` had the same
+  mistake: a wildcard that also counted a string the condition requires separately.
+- The agent never started after a reboot while tamper protection was on: the driver removed
+  the access that `services.exe` and `csrss.exe` need to create the new agent process.
+- Upgrading over an installed version failed with error 1603 (2613: RemoveExistingProducts
+  sequenced incorrectly).
 
 ## [1.0.0]
 

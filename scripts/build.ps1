@@ -76,6 +76,7 @@ $header = Get-Content (Join-Path $Root "src\common\bastion_version.h") -Raw
 $major = [regex]::Match($header, "BST_VERSION_MAJOR (\d+)").Groups[1].Value
 $minor = [regex]::Match($header, "BST_VERSION_MINOR (\d+)").Groups[1].Value
 $patch = [regex]::Match($header, "BST_VERSION_PATCH (\d+)").Groups[1].Value
+if ($BuildNumber -gt 999) { throw "Build number $BuildNumber exceeds 999: raise the version with scripts\bump_version.ps1 $major.$minor.$([int]$patch + 1)" }
 # MSI compares only the first three fields: fold the build number into the third.
 $MsiVersion = "$major.$minor.$([int]$patch * 1000 + $BuildNumber)"
 $FileVersion = "$major.$minor.$patch.$BuildNumber"
