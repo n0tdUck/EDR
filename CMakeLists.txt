@@ -133,8 +133,9 @@ add_test(NAME sigma COMMAND sigma_tests ${CMAKE_SOURCE_DIR}/rules/sigma ${CMAKE_
 add_executable(update_tests tests/update_tests.cpp)
 target_link_libraries(update_tests PRIVATE bastion_common)
 add_test(NAME update COMMAND update_tests)
+# PSModulePath: under PowerShell 7, Windows PowerShell would inherit that version's modules.
 add_test(NAME update_signing_script
-  COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/update_signing.ps1
+  COMMAND ${CMAKE_COMMAND} -E env --unset=PSModulePath powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/tests/update_signing.ps1
           -Verifier $<TARGET_FILE:update_tests>)
 
 # ---------------------------------------------------------------- developer tools
