@@ -6,7 +6,7 @@
  * then start signing with it. scripts/New-UpdateKey.ps1 fills in the first one. */
 #pragma once
 
-#define BST_UPDATE_KEY_PRIMARY ""
+#define BST_UPDATE_KEY_PRIMARY "72ec2f912046cc3a4e860a68504d2af63e16f03e39a2c82d6ba6e8be6c0549957279a51c9a0ced29aec5499e04668f58e0f4c3c17e4f8385df6b43985dd0d129"
 #define BST_UPDATE_KEY_NEXT ""
 
 /* GitHub Releases page that serves the updates. */
