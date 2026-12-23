@@ -43,6 +43,11 @@
     <Property Id="UNINSTALL_PASSPHRASE" Hidden="yes" Secure="yes" />
     <Property Id="DEV_MODE" Value="0" Secure="yes" />
 
+    <!-- Restart Manager would close every program that has the AMSI provider loaded
+         (PowerShell, Office, ...). Files in use are replaced by renaming instead. This must be
+         in the package: an upgrade removes the old version with that version's properties. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
     <!-- Keep the previous install location on upgrade. -->
     <Property Id="INSTALLFOLDER" Secure="yes">
       <RegistrySearch Id="PreviousInstallDir" Root="HKLM" Key="SOFTWARE\Bastion" Name="InstallDir"
@@ -195,8 +200,12 @@
     <InstallExecuteSequence>
       <Custom Action="BstEnterMaintenanceEarly" Before="CostInitialize"
               Condition="(REMOVE~=&quot;ALL&quot;) OR WIX_UPGRADE_DETECTED" />
-      <Custom Action="BstEnterMaintenance" Before="RemoveExistingProducts"
-              Condition="(REMOVE~=&quot;ALL&quot;) OR WIX_UPGRADE_DETECTED" />
+      <!-- Uninstall only. Nothing deferred may run between InstallInitialize and
+           RemoveExistingProducts (error 2613). On upgrade, the old version's own uninstall
+           runs this action and so checks the passphrase: it fails, and the upgrade rolls
+           back, unless BstEnterMaintenanceEarly was accepted. -->
+      <Custom Action="BstEnterMaintenance" After="RemoveExistingProducts"
+              Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="BstUninstallDriver" After="StopServices"
               Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="BstResetMitigations" After="BstUninstallDriver"
