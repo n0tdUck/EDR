@@ -35,7 +35,7 @@ rule Bastion_Webshell_ASPX_Command
         severity = "critical"
         mitre = "T1505.003"
     strings:
-        $page = "<%@ Page" ascii nocase
+        $directive = "<%@ Page" ascii nocase
         $p1 = "ProcessStartInfo" ascii
         $p2 = "Process.Start" ascii
         $c1 = "cmd.exe" ascii nocase
@@ -45,5 +45,5 @@ rule Bastion_Webshell_ASPX_Command
         $r3 = "Request[" ascii
         $r4 = "Request.Item" ascii
     condition:
-        filesize < 300KB and $page and 1 of ($p*) and 1 of ($c*) and 1 of ($r*)
+        filesize < 300KB and $directive and 1 of ($p*) and 1 of ($c*) and 1 of ($r*)
 }
