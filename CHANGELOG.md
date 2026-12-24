@@ -7,6 +7,9 @@ also its GitLab Release notes; `scripts/bump_version.ps1` opens a new section.
 
 ## [Unreleased]
 
+### Added
+- `scripts/Build-OnVm.ps1` builds and tests on a separate VM over SSH (docs/BUILD-VM.md).
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

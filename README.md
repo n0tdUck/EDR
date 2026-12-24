@@ -77,6 +77,8 @@ $env:VCPKG_ROOT = "C:\vcpkg"
 .\scripts\build.ps1 -CertThumbprint …  # sign with your own certificate instead
 ```
 
+To build and test on a separate VM instead, run `.\scripts\Build-OnVm.ps1` (setup: [docs/BUILD-VM.md](docs/BUILD-VM.md)).
+
 The portable parts (Sigma engine, rule corpus, YARA rules) can be tested on Linux:
 
 ```bash
